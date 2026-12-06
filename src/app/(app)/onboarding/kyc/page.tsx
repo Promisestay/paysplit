@@ -801,7 +801,7 @@ export default function KycPage() {
                           id={id}
                           inputMode="numeric"
                           maxLength={11}
-                          placeholder={ngMethod === "bvn" ? "e.g., 22234918239" : "e.g., 12345678901"}
+                          placeholder={ngMethod === "bvn" ? "e.g., 10000000001" : "e.g., 10000000002"}
                           value={ngIdNumber}
                           onChange={(e) => setNgIdNumber(e.target.value.replace(/\D/g, ""))}
                           {...aria}

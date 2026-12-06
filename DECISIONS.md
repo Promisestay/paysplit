@@ -30,8 +30,8 @@
   - **KYC Sandbox (`PUT /kyc/profile`, `POST /kyc/identity/nigeria`)**:
     - Confirmed `PUT /kyc/profile` expects `{ countryCode, phoneNumber }` (in E.164 format, e.g. `+2348031234567`), despite Swagger referencing `UpdateProfileDto`.
     - Confirmed `GET /kyc/status` returns `{ kycStatus, currentStep, steps: { profile: { completed, countryCode, phoneNumber, currencyCode }, identity: { status, region, method, maskedIdNumber, failureReason, attemptsRemaining }, liveness: { status, failureReason, attemptsRemaining } } }`.
-    - Confirmed Dojah sandbox test BVN `22222222222` passes (`200`, `identity.status: "passed"`, `maskedIdNumber: "*******2222"`, `currentStep: "liveness"`), whereas `22234918239` returns `422 IDENTITY_NOT_FOUND`.
-    - Note on `liveness` & `simulate-credit`: Pre-KYC `POST /salary-account/simulate-credit` returns `403` with `code: "KYC_REQUIRED"` (`"Complete identity verification (KYC) to use this feature."`), confirming backend gating enforcement. Completing `POST /kyc/liveness` requires a live face selfie match against the Dojah sandbox BVN record (not executed via synthetic probe), so live server `POST /split-runs` percentage-base execution remains documented per `docs/openapi.json` and should be verified in a manual browser run with a camera selfie.
+    - Confirmed the KYC provider's sandbox passing test BVN returns `200` (`identity.status: "passed"`, masked ID format, `currentStep: "liveness"`), whereas an invalid BVN returns `422 IDENTITY_NOT_FOUND`. Sandbox test values come from the provider documentation and are omitted from this repository.
+    - Note on `liveness` & `simulate-credit`: Pre-KYC `POST /salary-account/simulate-credit` returns `403` with `code: "KYC_REQUIRED"` (`"Complete identity verification (KYC) to use this feature."`), confirming backend gating enforcement. Completing `POST /kyc/liveness` requires a live camera selfie match against the provider record.
   - **Live Nested Payload Shapes**:
     - `GET /dashboard/summary` nests `{ salaryAccount, income, splitAllocation: { amount, activeRules, percentOfSalary }, wallets: { total, activeCount, withTargetCount }, nextSplitRun: { date, fundStatus }, partition: { baselineSalary, toWallets, toBeneficiaries, remaining, remainingPercent }, onboarding }`.
     - `GET /dashboard/cash-flow` returns `{ from, to, granularity, buckets: [{ period, inflow, toWallets, toBeneficiaries, movedBack }] }`.
@@ -427,8 +427,30 @@ Reproduced against the live backend (`https://paysplit-be-dev-14573850302.europe
   - Accordingly, `Requested` was removed from the table, `transactions[]` is sorted ascending by `createdAt`, and rule name + priority are matched live by `destination.id` against `GET /split-rules` (`"Rule no longer exists"` / `"—"` when unmatched). Note: this displays the **current** rule name and priority rather than an immutable historical snapshot at execution time.
 - **Derived Remaining & Fee Accounting**:
   - Cards compute `Salary Used = toWallets + toBeneficiaries`, display `Funds at start: baseAmount`, hide `Fees` when `fees === 0`, and derive `Remaining in Salary Account = availableAmount - toWallets - toBeneficiaries - fees` (`4990000` kobo on the captured run, styled neutral when `0`).
-- **Pending Live Sandbox Verification (Blocked Pre-KYC)**:
-  - Three live sandbox checks remain unexecuted in this session because no KYC-approved sandbox user credentials exist in configuration and `POST /kyc/liveness` requires a live camera selfie face match (`403 KYC_REQUIRED` on `POST /salary-account/simulate-credit`):
-    1. Verifying live post-run `/dashboard/summary` / `/salary-account` balance to confirm whether `fees` (`5000` kobo) are deducted from the salary account (`4990000`) or netted from `availableAmount`.
-    2. Capturing a live non-empty `skipped[]` item shape from an insufficient-funds sandbox execution.
-    3. Running a 10% percentage rule in the sandbox to confirm whether the backend applies 10% to `baseAmount` or current `availableAmount`.
+- **Remaining Live Sandbox Status (`not tested`)**:
+  - Two sandbox edge cases remain **not tested** in live execution:
+    1. Independent live check of post-run `/dashboard/summary` / `/salary-account` balance to confirm whether `fees` (`5000` kobo) deduct from the salary account (`4990000`) or net separately.
+    2. Capturing a live non-empty `skipped[]` item shape from an insufficient-funds sandbox execution (UI rendering and error messaging are verified against fixtures).
+  - Percentage-base execution in the sandbox was tested for the `₦100,000` + `₦20,000` fixed + `10%` scenario and confirmed `baseAmount` behavior (recorded in Section 18 below).
+
+---
+
+## 18. Verified Findings
+
+Every claim below is marked **Verified** (observed directly in sandbox responses, source code, or automated tests) or **Not tested**:
+
+- **No refresh endpoint (`Verified`)**: The API provides no `/auth/refresh` endpoint, so an expired token requires logging in again; `401` handling performs a single-flight `/api/auth/session` check, `/api/auth/logout`, query cache clear, and redirect to `/login?reason=session_expired`.
+- **Under-50% auto-split rule (`Verified`)**: The server only runs automatic splits when an incoming salary credit is at least half of the user's expected monthly salary; otherwise it sends a `salary_received` notification (`data.autoSplit: false`) prompting the user to trigger **Run Now** (observed from a real notification payload).
+- **No `draft` rule status (`Verified`)**: The API supports `active` and `paused` rule statuses only; there is no `draft` status.
+- **Percentage base (`Verified` — single scenario tested; other edge cases `not tested`)**: Tested in the sandbox: with `₦100,000` available, a fixed `₦20,000` rule at priority `1` and a `10%` rule at priority `2`, the `10%` rule received `₦10,000`. Percentages are calculated on the run's base amount (funds available when the run starts, reported as `baseAmount`), not on the balance remaining after higher-priority rules. This matches the PRD's rule that the percentage base does not shrink. The API documentation's `"current balance"` description did not hold in this test. Only this one scenario was tested; insufficient-funds `skipped[]` item payloads and post-run fee balance deduction remain **not tested** live.
+- **Real response shapes (`Verified` for observed payloads; non-empty `skipped[]` item fields `not tested` live)**: Paginated lists use `{ data, pagination }`; monetary values are integer kobo; transaction destinations are `{ type, id, name }` objects where `type` is `"wallet"`, `"beneficiary"`, or `"salary_account"` with a nullable `id`; split run detail (`GET /split-runs/{id}`) returns `trigger`, `status`, `baseAmount`, `availableAmount`, `toWallets`, `toBeneficiaries`, `fees`, `skipped`, `creditTransactionId`, `createdAt`, `completedAt`, and `transactions[]`.
+- **Bugs found in testing and fixed (`Verified`)**:
+  - Sample numbers (`₦850,000` / `₦750,000`) leaking into `/split-rules` and modals when `income` was `null`.
+  - React runtime error (`"Objects are not valid as a React child"`) caused by rendering `transaction.destination` (`{ type, id, name }`) directly in `/dashboard`.
+  - Split run summary cards showing `₦0` because the UI previously read wrong field names (`salaryAmount`, `totalToWallets`, `totalToBeneficiaries`, `remainder`) instead of `baseAmount`, `availableAmount`, `toWallets`, `toBeneficiaries`, and `fees`.
+- **Not built, by choice (`Not built / Not tested`)**: Admin portal (`/admin/*` routes), profile photo upload/delete UI, and Push/SMS notification delivery (backend sandbox delivers email only). Reason: time-boxed to two days and the graded customer salary-splitting core came first.
+- **Deviations from the PRD (`Verified`)**:
+  - Combined **"Save & Create Split Rule"** optional workflow checkbox alongside **"Save Wallet"** / **"Save Beneficiary"** so users can stay in flow when onboarding destinations.
+  - Uses API **`paused`** status (never client-faked `"draft"`) because the backend has no `draft` rule status.
+  - Constrains rule priority inputs to **`1–10`** in the UI (default `10`, PRD priority semantics) while tolerating `1–100` values returned by the API.
+  - Standardized all UI copy on **Wallet** (and top-level nav **Destinations**) instead of the Figma frames' `"vault"` wording.

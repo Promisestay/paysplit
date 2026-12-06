@@ -465,7 +465,7 @@ test("end-to-end flow: signup, verify, KYC, create wallet, create rule, view tra
   await page.getByRole("button", { name: "Continue" }).click();
 
   await expect(page.getByRole("heading", { name: "Nigeria Identity Verification" })).toBeVisible();
-  await page.getByLabel(/11-digit BVN/i).fill("22222222222");
+  await page.getByLabel(/11-digit BVN/i).fill("10000000001");
   await page.getByRole("button", { name: "Verify BVN" }).click();
 
   await expect(page.getByRole("heading", { name: "Biometric Liveness Verification" })).toBeVisible();
@@ -922,7 +922,7 @@ test("onboarding flow: KYC approved opens setup at step 1, resumes at step 3 aft
   await expect(page.getByRole("heading", { name: "Complete KYC" })).toBeVisible({ timeout: 15000 });
   await page.getByLabel(/Mobile Phone Number/i).fill("8031234567");
   await page.getByRole("button", { name: "Continue" }).click();
-  await page.getByLabel(/11-digit BVN/i).fill("22222222222");
+  await page.getByLabel(/11-digit BVN/i).fill("10000000001");
   await page.getByRole("button", { name: "Verify BVN" }).click();
   await page.getByRole("button", { name: /Allow Camera & Start/i }).click();
   await page.getByRole("button", { name: "Take shot" }).click();
